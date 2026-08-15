@@ -18,9 +18,9 @@ class Command(BaseCommand):
             username = udata['username']
             password = udata.pop('password')
             user, created = User.objects.get_or_create(username=username, defaults=udata)
-            if created:
-                user.set_password(password)
-                user.save()
-                self.stdout.write(self.style.SUCCESS(f"User '{username}' created successfully with role {user.role}"))
-            else:
-                self.stdout.write(self.style.WARNING(f"User '{username}' already exists"))
+            user.set_password(password)
+            user.is_active = True
+            user.is_active_staff = True
+            user.save()
+            status_str = "created" if created else "updated"
+            self.stdout.write(self.style.SUCCESS(f"User '{username}' {status_str} successfully with role {user.role}"))

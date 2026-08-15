@@ -21,7 +21,8 @@ export const LoginPage = () => {
       navigate('/pos');
     } catch (err) {
       console.error('Login error:', err);
-      showToast('Invalid credentials or inactive account', 'error');
+      const errorMsg = err.response?.data?.detail || err.response?.data?.non_field_errors?.[0] || 'Invalid credentials or connection issue';
+      showToast(errorMsg, 'error');
     } finally {
       setSubmitting(false);
     }

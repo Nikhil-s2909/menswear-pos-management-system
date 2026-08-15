@@ -122,8 +122,15 @@ SIMPLE_JWT = {
 }
 
 # CORS Configuration for local network operation
+from corsheaders.defaults import default_headers
+
 CORS_ALLOW_ALL_ORIGINS = True
 CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_HEADERS = list(default_headers) + [
+    'x-device-id',
+    'authorization',
+    'content-type',
+]
 
 # Channel Layers
 CHANNEL_LAYERS = {
