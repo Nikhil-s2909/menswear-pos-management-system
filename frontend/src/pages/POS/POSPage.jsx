@@ -21,7 +21,8 @@ import {
   User,
   Phone,
   ShoppingBag,
-  Award
+  Award,
+  RefreshCw
 } from 'lucide-react';
 
 export const POSPage = () => {
@@ -60,9 +61,36 @@ export const POSPage = () => {
   const searchInputRef = useRef(null);
   const customerInputRef = useRef(null);
 
+  const syncCatalog = () => {
+    Promise.all([
+      client.get(`/catalog/products/pos_search/?_t=${Date.now()}&q=${encodeURIComponent(searchQuery)}`),
+      client.get(`/catalog/categories/?_t=${Date.now()}`)
+    ])
+      .then(([prodRes, catRes]) => {
+        setProducts(prodRes.data);
+        setCategories(catRes.data.results || catRes.data);
+      })
+      .catch((err) => console.error('Sync error:', err));
+  };
+
   useEffect(() => {
     fetchInitialData();
-  }, []);
+
+    window.addEventListener('focus', syncCatalog);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') syncCatalog();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    // Silent background auto-sync every 8 seconds
+    const intervalId = setInterval(syncCatalog, 8000);
+
+    return () => {
+      window.removeEventListener('focus', syncCatalog);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      clearInterval(intervalId);
+    };
+  }, [searchQuery]);
 
   // Keyboard Shortcuts Listener (F2: Search, F4: Customer, F8: Payment, Esc: Close)
   useEffect(() => {
@@ -91,12 +119,12 @@ export const POSPage = () => {
     setLoading(true);
     try {
       const [prodRes, catRes, custRes] = await Promise.all([
-        client.get('/catalog/products/pos_search/'),
-        client.get('/catalog/categories/'),
-        client.get('/crm/customers/')
+        client.get(`/catalog/products/pos_search/?_t=${Date.now()}&q=${encodeURIComponent(searchQuery)}`),
+        client.get(`/catalog/categories/?_t=${Date.now()}`),
+        client.get(`/crm/customers/?_t=${Date.now()}`)
       ]);
       setProducts(prodRes.data);
-      setCategories(catRes.data);
+      setCategories(catRes.data.results || catRes.data);
       setCustomers(custRes.data.results || custRes.data);
     } catch (err) {
       console.error('Failed to load POS data:', err);
@@ -106,10 +134,28 @@ export const POSPage = () => {
     }
   };
 
+  const manualSyncCatalog = async () => {
+    setLoading(true);
+    try {
+      setSelectedCategory('ALL');
+      const [prodRes, catRes] = await Promise.all([
+        client.get(`/catalog/products/pos_search/?_t=${Date.now()}&q=${encodeURIComponent(searchQuery)}`),
+        client.get(`/catalog/categories/?_t=${Date.now()}`)
+      ]);
+      setProducts(prodRes.data);
+      setCategories(catRes.data.results || catRes.data);
+      showToast('Catalog & categories synchronized!', 'success');
+    } catch (err) {
+      showToast('Sync failed', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleSearch = async (query) => {
     setSearchQuery(query);
     try {
-      const res = await client.get(`/catalog/products/pos_search/?q=${encodeURIComponent(query)}`);
+      const res = await client.get(`/catalog/products/pos_search/?_t=${Date.now()}&q=${encodeURIComponent(query)}`);
       setProducts(res.data);
     } catch (err) {
       console.error('Search failed:', err);
@@ -120,7 +166,7 @@ export const POSPage = () => {
     e.preventDefault();
     if (!searchQuery.trim()) return;
     try {
-      const res = await client.get(`/catalog/products/scan_barcode/?code=${encodeURIComponent(searchQuery.trim())}`);
+      const res = await client.get(`/catalog/products/scan_barcode/?_t=${Date.now()}&code=${encodeURIComponent(searchQuery.trim())}`);
       if (res.data.type === 'variant') {
         addToCart(res.data.variant, res.data.product);
         setSearchQuery('');
@@ -302,9 +348,15 @@ export const POSPage = () => {
     }
   };
 
+  const normalizeCat = (str) => (str || '').toLowerCase().replace(/[\s\-_]/g, '');
+
   const filteredProducts = products.filter((p) => {
     if (selectedCategory === 'ALL') return true;
-    return p.category_name === selectedCategory;
+    const target = normalizeCat(selectedCategory);
+    return (
+      normalizeCat(p.category_name) === target ||
+      normalizeCat(p.parent_category_name) === target
+    );
   });
 
   return (
@@ -349,6 +401,26 @@ export const POSPage = () => {
             }}
           >
             <Barcode size={18} /> Scan
+          </button>
+          <button
+            type="button"
+            onClick={manualSyncCatalog}
+            disabled={loading}
+            title="Refresh catalog and stock levels"
+            style={{
+              padding: '12px 16px',
+              borderRadius: 'var(--radius-md)',
+              background: 'var(--bg-card)',
+              color: 'var(--accent-emerald)',
+              border: '1px solid var(--accent-emerald)',
+              fontWeight: '600',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}
+          >
+            <RefreshCw size={18} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} /> Sync
           </button>
         </form>
 

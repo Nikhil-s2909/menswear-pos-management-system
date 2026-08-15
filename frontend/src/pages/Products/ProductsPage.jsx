@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import client from '../../api/client';
 import { useShop } from '../../context/ShopContext';
 import ProductImage from '../../components/common/ProductImage';
-import { Shirt, Plus, Search, Layers, Tag, X, Edit, Eye, Check, Upload, Trash2, Image as ImageIcon } from 'lucide-react';
+import { Shirt, Plus, Search, Layers, Tag, X, Edit, Eye, Check, Upload, Trash2, Image as ImageIcon, Save, RefreshCw } from 'lucide-react';
 
 export const ProductsPage = () => {
   const { shopSettings, showToast } = useShop();
@@ -33,8 +33,26 @@ export const ProductsPage = () => {
     min_stock_level: '5'
   });
 
-  // Selected Product for Variant Matrix View
+  // Category & Subcategory Creation Modal
+  const [showCategoryModal, setShowCategoryModal] = useState(false);
+  const [newCatData, setNewCatData] = useState({ name: '', parent: '' });
+
+  // Initial Variant Generation selections for new product
+  const [selectedSizeIds, setSelectedSizeIds] = useState([]);
+  const [selectedColorIds, setSelectedColorIds] = useState([]);
+  const [initialVariantStock, setInitialVariantStock] = useState('10');
+
+  // Selected Product for Variant Matrix View & Edit
   const [viewProduct, setViewProduct] = useState(null);
+  const [variantEdits, setVariantEdits] = useState({});
+  const [newVariantData, setNewVariantData] = useState({
+    size_id: '',
+    color_id: '',
+    stock_quantity: '10',
+    selling_price: '',
+    barcode: '',
+    sku: ''
+  });
 
   useEffect(() => {
     fetchProductsData();
@@ -79,19 +97,20 @@ export const ProductsPage = () => {
     setImagePreview(null);
     setRemoveExistingImage(false);
     setEditingProductId(null);
+    setSelectedSizeIds([]);
+    setSelectedColorIds([]);
+    setInitialVariantStock('10');
   };
 
   const handleImageChange = (e) => {
     const file = e.target.files[0];
     if (!file) return;
 
-    // Validate size max 5MB
     if (file.size > 5 * 1024 * 1024) {
       showToast('Image size exceeds 5MB limit', 'error');
       return;
     }
 
-    // Validate format
     const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/svg+xml', 'image/gif'];
     if (!allowed.includes(file.type)) {
       showToast('Invalid image format. Use JPG, PNG, WEBP, or SVG.', 'error');
@@ -143,6 +162,7 @@ export const ProductsPage = () => {
       formData.append('selling_price', parseFloat(newProduct.selling_price || 0));
       formData.append('gst_percent', parseFloat(newProduct.gst_percent || 5));
       formData.append('min_stock_level', parseInt(newProduct.min_stock_level || 5));
+      formData.append('is_active', 'true');
 
       if (imageFile) {
         formData.append('image', imageFile);
@@ -152,19 +172,47 @@ export const ProductsPage = () => {
 
       let res;
       if (editingProductId) {
-        res = await client.put(`/catalog/products/${editingProductId}/`, formData, {
+        res = await client.patch(`/catalog/products/${editingProductId}/`, formData, {
           headers: { 'Content-Type': 'multipart/form-data' }
         });
-        setProducts(products.map(p => (p.id === editingProductId ? res.data : p)));
         showToast('Product updated successfully!', 'success');
       } else {
         res = await client.post('/catalog/products/', formData, {
           headers: { 'Content-Type': 'multipart/form-data' }
         });
-        setProducts([res.data, ...products]);
-        showToast('Product created successfully!', 'success');
+
+        // Auto generate variants
+        const varMatrix = [];
+        if (selectedSizeIds.length > 0 && selectedColorIds.length > 0) {
+          for (const sId of selectedSizeIds) {
+            for (const cId of selectedColorIds) {
+              varMatrix.push({
+                size_id: sId,
+                color_id: cId,
+                stock_quantity: parseInt(initialVariantStock || 10),
+                selling_price: parseFloat(newProduct.selling_price || 0),
+                purchase_price: parseFloat(newProduct.purchase_price || 0)
+              });
+            }
+          }
+        } else if (sizes.length > 0 && colors.length > 0) {
+          varMatrix.push({
+            size_id: sizes[0].id,
+            color_id: colors[0].id,
+            stock_quantity: parseInt(initialVariantStock || 10),
+            selling_price: parseFloat(newProduct.selling_price || 0),
+            purchase_price: parseFloat(newProduct.purchase_price || 0)
+          });
+        }
+
+        if (varMatrix.length > 0) {
+          await client.post(`/catalog/products/${res.data.id}/create_variants/`, { variants: varMatrix });
+        }
+
+        showToast('Product created with initial variants!', 'success');
       }
 
+      fetchProductsData();
       setShowModal(false);
       resetForm();
     } catch (err) {
@@ -174,35 +222,160 @@ export const ProductsPage = () => {
     }
   };
 
+  const handleCreateCategory = async (e) => {
+    e.preventDefault();
+    if (!newCatData.name.trim()) return;
+    try {
+      const payload = {
+        name: newCatData.name.trim(),
+        parent: newCatData.parent ? parseInt(newCatData.parent) : null
+      };
+      const res = await client.post('/catalog/categories/', payload);
+      showToast(`Category "${res.data.name}" created!`, 'success');
+      setNewCatData({ name: '', parent: '' });
+      fetchProductsData();
+      setShowCategoryModal(false);
+    } catch (err) {
+      console.error('Failed to create category:', err);
+      const msg = err.response?.data?.name?.[0] || err.response?.data?.detail || 'Failed to create category';
+      showToast(msg, 'error');
+    }
+  };
+
+  // Variant Matrix inline editing
+  const handleVariantChange = (vId, field, value) => {
+    setVariantEdits(prev => ({
+      ...prev,
+      [vId]: {
+        ...prev[vId],
+        [field]: value
+      }
+    }));
+  };
+
+  const handleSaveVariantRow = async (v) => {
+    const edits = variantEdits[v.id] || {};
+    try {
+      const payload = {
+        stock_quantity: parseInt(edits.stock_quantity !== undefined ? edits.stock_quantity : v.stock_quantity),
+        selling_price: parseFloat(edits.selling_price !== undefined ? edits.selling_price : v.selling_price),
+        barcode: edits.barcode !== undefined ? edits.barcode : v.barcode,
+        sku: edits.sku !== undefined ? edits.sku : v.sku
+      };
+
+      await client.patch(`/catalog/variants/${v.id}/`, payload);
+      showToast(`Updated variant ${v.size_name}/${v.color_name}`, 'success');
+
+      // Refresh viewProduct
+      const updatedProductRes = await client.get(`/catalog/products/${viewProduct.id}/`);
+      setViewProduct(updatedProductRes.data);
+      fetchProductsData();
+    } catch (err) {
+      console.error('Failed to update variant:', err);
+      showToast('Error updating variant', 'error');
+    }
+  };
+
+  const handleDeleteVariant = async (vId) => {
+    if (!window.confirm('Delete this variant?')) return;
+    try {
+      await client.delete(`/catalog/variants/${vId}/`);
+      showToast('Variant deleted', 'success');
+      const updatedProductRes = await client.get(`/catalog/products/${viewProduct.id}/`);
+      setViewProduct(updatedProductRes.data);
+      fetchProductsData();
+    } catch (err) {
+      showToast('Failed to delete variant', 'error');
+    }
+  };
+
+  const handleAddSingleVariant = async (e) => {
+    e.preventDefault();
+    if (!newVariantData.size_id || !newVariantData.color_id) {
+      showToast('Select size and color', 'error');
+      return;
+    }
+    try {
+      const sizeObj = sizes.find(s => s.id === parseInt(newVariantData.size_id));
+      const colorObj = colors.find(c => c.id === parseInt(newVariantData.color_id));
+      const sName = sizeObj ? sizeObj.name : newVariantData.size_id;
+      const cName = colorObj ? colorObj.name : newVariantData.color_id;
+
+      const defaultSku = `${viewProduct.sku}-${sName}-${cName}`.toUpperCase();
+      const defaultBarcode = `${viewProduct.barcode || viewProduct.sku}-${sName}-${cName}`.toUpperCase();
+
+      const payload = {
+        product: viewProduct.id,
+        size: parseInt(newVariantData.size_id),
+        color: parseInt(newVariantData.color_id),
+        stock_quantity: parseInt(newVariantData.stock_quantity || 0),
+        selling_price: parseFloat(newVariantData.selling_price || viewProduct.selling_price),
+        purchase_price: parseFloat(viewProduct.purchase_price || 0),
+        sku: newVariantData.sku || defaultSku,
+        barcode: newVariantData.barcode || defaultBarcode
+      };
+
+      await client.post('/catalog/variants/', payload);
+      showToast('New variant added successfully!', 'success');
+      setNewVariantData({ size_id: '', color_id: '', stock_quantity: '10', selling_price: '', barcode: '', sku: '' });
+      const updatedProductRes = await client.get(`/catalog/products/${viewProduct.id}/`);
+      setViewProduct(updatedProductRes.data);
+      fetchProductsData();
+    } catch (err) {
+      console.error('Failed to add variant:', err);
+      const msg = err.response?.data?.non_field_errors?.[0] || err.response?.data?.detail || 'Failed to add variant (size/color combination may already exist)';
+      showToast(msg, 'error');
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
-          <h1 style={{ fontSize: '24px', fontWeight: '800', color: 'var(--text-primary)' }}>Products Catalog & Variants</h1>
-          <p style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>Manage clothing items, images, sizes, colors, and SKUs</p>
+          <h1 style={{ fontSize: '24px', fontWeight: '800', color: 'var(--text-primary)' }}>Products Catalog & Variant Manager</h1>
+          <p style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>Manage clothing items, sizes, colors, barcodes, and live POS stock levels</p>
         </div>
 
-        <button
-          onClick={() => {
-            resetForm();
-            setShowModal(true);
-          }}
-          style={{
-            padding: '12px 18px',
-            borderRadius: 'var(--radius-md)',
-            background: 'var(--accent-primary)',
-            color: '#ffffff',
-            border: 'none',
-            fontWeight: '600',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            boxShadow: 'var(--shadow-glow)'
-          }}
-        >
-          <Plus size={18} /> Add New Product
-        </button>
+        <div style={{ display: 'flex', gap: '10px' }}>
+          <button
+            onClick={() => setShowCategoryModal(true)}
+            style={{
+              padding: '12px 16px',
+              borderRadius: 'var(--radius-md)',
+              background: 'var(--bg-card)',
+              color: 'var(--accent-primary)',
+              border: '1px solid var(--border-color)',
+              fontWeight: '600',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}
+          >
+            <Tag size={18} /> + Add Category
+          </button>
+          <button
+            onClick={() => {
+              resetForm();
+              setShowModal(true);
+            }}
+            style={{
+              padding: '12px 18px',
+              borderRadius: 'var(--radius-md)',
+              background: 'var(--accent-primary)',
+              color: '#ffffff',
+              border: 'none',
+              fontWeight: '600',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              boxShadow: 'var(--shadow-glow)'
+            }}
+          >
+            <Plus size={18} /> Add New Product
+          </button>
+        </div>
       </div>
 
       {/* Products Data Table */}
@@ -217,7 +390,7 @@ export const ProductsPage = () => {
               <th style={{ padding: '12px' }}>Brand</th>
               <th style={{ padding: '12px' }}>Selling Price</th>
               <th style={{ padding: '12px' }}>Cost Price</th>
-              <th style={{ padding: '12px' }}>Stock Qty</th>
+              <th style={{ padding: '12px' }}>Total Stock</th>
               <th style={{ padding: '12px' }}>Variants</th>
               <th style={{ padding: '12px' }}>Actions</th>
             </tr>
@@ -258,16 +431,19 @@ export const ProductsPage = () => {
                   <button
                     onClick={() => handleOpenEdit(p)}
                     style={{ padding: '6px 10px', borderRadius: 'var(--radius-md)', background: 'var(--bg-tertiary)', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px' }}
-                    title="Edit Product & Image"
+                    title="Edit Product Details"
                   >
                     <Edit size={14} /> Edit
                   </button>
                   <button
-                    onClick={() => setViewProduct(p)}
-                    style={{ padding: '6px 10px', borderRadius: 'var(--radius-md)', background: 'var(--bg-tertiary)', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px' }}
-                    title="View Variants"
+                    onClick={() => {
+                      setViewProduct(p);
+                      setVariantEdits({});
+                    }}
+                    style={{ padding: '6px 10px', borderRadius: 'var(--radius-md)', background: 'var(--accent-indigo)', border: 'none', color: '#fff', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px', fontWeight: '600' }}
+                    title="Manage Variants & Stock"
                   >
-                    <Eye size={14} /> Matrix
+                    <Layers size={14} /> Variants Matrix
                   </button>
                 </td>
               </tr>
@@ -276,16 +452,75 @@ export const ProductsPage = () => {
         </table>
       </div>
 
-      {/* Modal: View Variants Matrix */}
+      {/* Modal: Add/Manage Category & Subcategory */}
+      {showCategoryModal && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}>
+          <div className="glass-panel" style={{ width: '460px', maxWidth: '100%', padding: '24px', borderRadius: 'var(--radius-lg)', background: 'var(--bg-card)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <h3 style={{ fontSize: '18px', fontWeight: '700' }}>Manage Categories & Subcategories</h3>
+              <button onClick={() => setShowCategoryModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateCategory} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div>
+                <label style={{ fontSize: '12px', fontWeight: '600', color: 'var(--text-secondary)' }}>Category / Subcategory Name</label>
+                <input
+                  type="text"
+                  required
+                  value={newCatData.name}
+                  onChange={(e) => setNewCatData({ ...newCatData, name: e.target.value })}
+                  placeholder="e.g. Innerwear, Vests, Briefs, Formal Wear"
+                  style={{ width: '100%', padding: '10px', borderRadius: 'var(--radius-md)', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ fontSize: '12px', fontWeight: '600', color: 'var(--text-secondary)' }}>Parent Category (Select if creating an inner subcategory)</label>
+                <select
+                  value={newCatData.parent}
+                  onChange={(e) => setNewCatData({ ...newCatData, parent: e.target.value })}
+                  style={{ width: '100%', padding: '10px', borderRadius: 'var(--radius-md)', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
+                >
+                  <option value="">None (Top-Level Main Category)</option>
+                  {categories.filter(c => !c.parent).map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <button type="submit" style={{ padding: '12px', borderRadius: 'var(--radius-md)', background: 'var(--accent-primary)', color: '#fff', border: 'none', fontWeight: '600', cursor: 'pointer' }}>
+                + Create Category
+              </button>
+            </form>
+
+            <div style={{ marginTop: '20px', paddingTop: '14px', borderTop: '1px solid var(--border-color)' }}>
+              <h4 style={{ fontSize: '13px', fontWeight: '700', marginBottom: '8px' }}>Existing Categories ({categories.length}):</h4>
+              <div style={{ maxHeight: '160px', overflowY: 'auto', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                {categories.map(c => (
+                  <span key={c.id} style={{ padding: '4px 10px', borderRadius: 'var(--radius-full)', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', fontSize: '12px', fontWeight: '600', color: 'var(--text-primary)' }}>
+                    {c.parent_name ? `${c.parent_name} › ${c.name}` : c.name}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Interactive Variant Matrix Manager */}
       {viewProduct && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}>
-          <div className="glass-panel" style={{ width: '650px', maxWidth: '100%', padding: '24px', borderRadius: 'var(--radius-lg)', background: 'var(--bg-card)' }}>
+          <div className="glass-panel" style={{ width: '820px', maxWidth: '100%', maxHeight: '90vh', overflowY: 'auto', padding: '24px', borderRadius: 'var(--radius-lg)', background: 'var(--bg-card)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
                 <ProductImage src={viewProduct.image_url || viewProduct.image} alt={viewProduct.name} width="56px" height="56px" />
                 <div>
                   <h3 style={{ fontSize: '18px', fontWeight: '700', margin: 0 }}>{viewProduct.name}</h3>
-                  <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: 0 }}>SKU: {viewProduct.sku} | Category: {viewProduct.category_name}</p>
+                  <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: 0 }}>
+                    SKU: {viewProduct.sku} | Category: {viewProduct.category_name} | Total Stock: <strong>{viewProduct.total_stock}</strong>
+                  </p>
                 </div>
               </div>
               <button onClick={() => setViewProduct(null)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
@@ -293,40 +528,177 @@ export const ProductsPage = () => {
               </button>
             </div>
 
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-secondary)' }}>
-                  <th style={{ padding: '8px' }}>Size</th>
-                  <th style={{ padding: '8px' }}>Color</th>
-                  <th style={{ padding: '8px' }}>SKU</th>
-                  <th style={{ padding: '8px' }}>Barcode</th>
-                  <th style={{ padding: '8px' }}>Stock</th>
-                  <th style={{ padding: '8px' }}>Price</th>
-                </tr>
-              </thead>
-              <tbody>
-                {viewProduct.variants?.map((v) => (
-                  <tr key={v.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                    <td style={{ padding: '10px', fontWeight: '600' }}>{v.size_name}</td>
-                    <td style={{ padding: '10px' }}>{v.color_name}</td>
-                    <td style={{ padding: '10px', fontFamily: 'var(--font-mono)' }}>{v.sku}</td>
-                    <td style={{ padding: '10px', fontFamily: 'var(--font-mono)' }}>{v.barcode}</td>
-                    <td style={{ padding: '10px', fontWeight: '700', color: v.stock_quantity > 0 ? 'var(--accent-emerald)' : 'var(--accent-rose)' }}>
-                      {v.stock_quantity}
-                    </td>
-                    <td style={{ padding: '10px', fontWeight: '700' }}>{shopSettings.currency_symbol} {parseFloat(v.selling_price).toFixed(2)}</td>
+            <h4 style={{ fontSize: '14px', fontWeight: '700', color: 'var(--text-primary)', marginBottom: '10px' }}>
+              Active Variants & Live Stock Editing
+            </h4>
+
+            {/* Variants Table with Editable Inputs */}
+            <div style={{ overflowX: 'auto', marginBottom: '20px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-secondary)' }}>
+                    <th style={{ padding: '8px' }}>Size</th>
+                    <th style={{ padding: '8px' }}>Color</th>
+                    <th style={{ padding: '8px' }}>Stock Qty</th>
+                    <th style={{ padding: '8px' }}>Selling Price</th>
+                    <th style={{ padding: '8px' }}>Barcode</th>
+                    <th style={{ padding: '8px', textAlign: 'right' }}>Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {viewProduct.variants?.length === 0 ? (
+                    <tr>
+                      <td colSpan="6" style={{ padding: '16px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                        No variants available yet. Add one below!
+                      </td>
+                    </tr>
+                  ) : (
+                    viewProduct.variants?.map((v) => {
+                      const edits = variantEdits[v.id] || {};
+                      const stockVal = edits.stock_quantity !== undefined ? edits.stock_quantity : v.stock_quantity;
+                      const priceVal = edits.selling_price !== undefined ? edits.selling_price : v.selling_price;
+                      const barcodeVal = edits.barcode !== undefined ? edits.barcode : v.barcode;
+
+                      return (
+                        <tr key={v.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                          <td style={{ padding: '8px', fontWeight: '600' }}>{v.size_name}</td>
+                          <td style={{ padding: '8px' }}>{v.color_name}</td>
+                          <td style={{ padding: '8px' }}>
+                            <input
+                              type="number"
+                              value={stockVal}
+                              onChange={(e) => handleVariantChange(v.id, 'stock_quantity', e.target.value)}
+                              style={{ width: '70px', padding: '4px 6px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', fontSize: '12px', fontWeight: '700' }}
+                            />
+                          </td>
+                          <td style={{ padding: '8px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{shopSettings.currency_symbol}</span>
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={priceVal}
+                                onChange={(e) => handleVariantChange(v.id, 'selling_price', e.target.value)}
+                                style={{ width: '85px', padding: '4px 6px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', fontSize: '12px', fontWeight: '700' }}
+                              />
+                            </div>
+                          </td>
+                          <td style={{ padding: '8px' }}>
+                            <input
+                              type="text"
+                              value={barcodeVal}
+                              onChange={(e) => handleVariantChange(v.id, 'barcode', e.target.value)}
+                              style={{ width: '130px', padding: '4px 6px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', fontSize: '11px', fontFamily: 'var(--font-mono)' }}
+                            />
+                          </td>
+                          <td style={{ padding: '8px', textAlign: 'right' }}>
+                            <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
+                              <button
+                                onClick={() => handleSaveVariantRow(v)}
+                                style={{ padding: '5px 8px', borderRadius: 'var(--radius-sm)', background: 'var(--accent-emerald)', color: '#fff', border: 'none', cursor: 'pointer', fontSize: '11px', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '4px' }}
+                                title="Save changes to this variant"
+                              >
+                                <Save size={12} /> Save
+                              </button>
+                              <button
+                                onClick={() => handleDeleteVariant(v.id)}
+                                style={{ padding: '5px 8px', borderRadius: 'var(--radius-sm)', background: 'rgba(239, 68, 68, 0.15)', color: 'var(--accent-rose)', border: 'none', cursor: 'pointer', fontSize: '11px', fontWeight: '600' }}
+                                title="Delete variant"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Quick Add Variant Form */}
+            <div style={{ background: 'var(--bg-primary)', padding: '16px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
+              <h5 style={{ fontSize: '13px', fontWeight: '700', color: 'var(--text-primary)', margin: '0 0 10px 0' }}>
+                + Add New Variant for this Product
+              </h5>
+              <form onSubmit={handleAddSingleVariant} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 1fr auto', gap: '8px', alignItems: 'end' }}>
+                <div>
+                  <label style={{ fontSize: '11px', fontWeight: '600', color: 'var(--text-muted)' }}>Size</label>
+                  <select
+                    required
+                    value={newVariantData.size_id}
+                    onChange={(e) => setNewVariantData({ ...newVariantData, size_id: e.target.value })}
+                    style={{ width: '100%', padding: '6px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-card)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', fontSize: '12px' }}
+                  >
+                    <option value="">Select Size</option>
+                    {sizes.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '11px', fontWeight: '600', color: 'var(--text-muted)' }}>Color</label>
+                  <select
+                    required
+                    value={newVariantData.color_id}
+                    onChange={(e) => setNewVariantData({ ...newVariantData, color_id: e.target.value })}
+                    style={{ width: '100%', padding: '6px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-card)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', fontSize: '12px' }}
+                  >
+                    <option value="">Select Color</option>
+                    {colors.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '11px', fontWeight: '600', color: 'var(--text-muted)' }}>Stock Qty</label>
+                  <input
+                    type="number"
+                    required
+                    value={newVariantData.stock_quantity}
+                    onChange={(e) => setNewVariantData({ ...newVariantData, stock_quantity: e.target.value })}
+                    style={{ width: '100%', padding: '6px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-card)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', fontSize: '12px' }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '11px', fontWeight: '600', color: 'var(--text-muted)' }}>Selling Price</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    placeholder={viewProduct.selling_price}
+                    value={newVariantData.selling_price}
+                    onChange={(e) => setNewVariantData({ ...newVariantData, selling_price: e.target.value })}
+                    style={{ width: '100%', padding: '6px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-card)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', fontSize: '12px' }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '11px', fontWeight: '600', color: 'var(--text-muted)' }}>Barcode (Opt)</label>
+                  <input
+                    type="text"
+                    placeholder="Auto-generated if empty"
+                    value={newVariantData.barcode}
+                    onChange={(e) => setNewVariantData({ ...newVariantData, barcode: e.target.value })}
+                    style={{ width: '100%', padding: '6px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-card)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', fontSize: '11px' }}
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  style={{ padding: '7px 12px', borderRadius: 'var(--radius-sm)', background: 'var(--accent-primary)', color: '#fff', border: 'none', fontWeight: '600', fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                >
+                  + Add Variant
+                </button>
+              </form>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Modal: Create/Edit Product with Image Upload */}
+      {/* Modal: Create/Edit Product with Image Upload & Initial Variant Setup */}
       {showModal && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}>
-          <div className="glass-panel" style={{ width: '560px', maxWidth: '100%', maxHeight: '90vh', overflowY: 'auto', padding: '24px', borderRadius: 'var(--radius-lg)', background: 'var(--bg-card)' }}>
+          <div className="glass-panel" style={{ width: '600px', maxWidth: '100%', maxHeight: '90vh', overflowY: 'auto', padding: '24px', borderRadius: 'var(--radius-lg)', background: 'var(--bg-card)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <h3 style={{ fontSize: '18px', fontWeight: '700' }}>
                 {editingProductId ? 'Edit Product Details' : 'Add New Men\'s Apparel Item'}
@@ -423,7 +795,7 @@ export const ProductsPage = () => {
               </div>
 
               <div>
-                <label style={{ fontSize: '12px', fontWeight: '600', color: 'var(--text-secondary)' }}>Category</label>
+                <label style={{ fontSize: '12px', fontWeight: '600', color: 'var(--text-secondary)' }}>Category / Inner Category</label>
                 <select
                   required
                   value={newProduct.category}
@@ -432,7 +804,9 @@ export const ProductsPage = () => {
                 >
                   <option value="">Select Category</option>
                   {categories.map((c) => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
+                    <option key={c.id} value={c.id}>
+                      {c.parent_name ? `${c.parent_name} › ${c.name}` : c.name}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -475,6 +849,68 @@ export const ProductsPage = () => {
                 />
               </div>
 
+              {/* Initial Variant Matrix Setup for New Products */}
+              {!editingProductId && (
+                <div style={{ gridColumn: 'span 2', background: 'var(--bg-primary)', padding: '14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
+                  <h4 style={{ fontSize: '13px', fontWeight: '700', margin: '0 0 8px 0', color: 'var(--text-primary)' }}>
+                    Initial Variant Matrix Setup (Optional)
+                  </h4>
+                  <p style={{ fontSize: '11px', color: 'var(--text-muted)', margin: '0 0 10px 0' }}>
+                    Select sizes & colors to auto-generate initial variants with stock:
+                  </p>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div>
+                      <span style={{ fontSize: '11px', fontWeight: '600', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Sizes:</span>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                        {sizes.map(s => (
+                          <label key={s.id} style={{ fontSize: '12px', display: 'flex', alignItems: 'center', gap: '4px', background: 'var(--bg-card)', padding: '4px 8px', borderRadius: 'var(--radius-sm)', cursor: 'pointer', border: '1px solid var(--border-color)' }}>
+                            <input
+                              type="checkbox"
+                              checked={selectedSizeIds.includes(s.id)}
+                              onChange={(e) => {
+                                if (e.target.checked) setSelectedSizeIds([...selectedSizeIds, s.id]);
+                                else setSelectedSizeIds(selectedSizeIds.filter(id => id !== s.id));
+                              }}
+                            />
+                            {s.name}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span style={{ fontSize: '11px', fontWeight: '600', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Colors:</span>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                        {colors.map(c => (
+                          <label key={c.id} style={{ fontSize: '12px', display: 'flex', alignItems: 'center', gap: '4px', background: 'var(--bg-card)', padding: '4px 8px', borderRadius: 'var(--radius-sm)', cursor: 'pointer', border: '1px solid var(--border-color)' }}>
+                            <input
+                              type="checkbox"
+                              checked={selectedColorIds.includes(c.id)}
+                              onChange={(e) => {
+                                if (e.target.checked) setSelectedColorIds([...selectedColorIds, c.id]);
+                                else setSelectedColorIds(selectedColorIds.filter(id => id !== c.id));
+                              }}
+                            />
+                            {c.name}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ fontSize: '11px', fontWeight: '600', color: 'var(--text-secondary)' }}>Initial Stock Per Variant:</span>
+                      <input
+                        type="number"
+                        value={initialVariantStock}
+                        onChange={(e) => setInitialVariantStock(e.target.value)}
+                        style={{ width: '70px', padding: '4px 8px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-card)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', fontSize: '12px' }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div style={{ gridColumn: 'span 2', marginTop: '10px' }}>
                 <button
                   type="submit"
@@ -489,7 +925,7 @@ export const ProductsPage = () => {
                     cursor: 'pointer'
                   }}
                 >
-                  {editingProductId ? 'Update Product & Save Changes' : 'Save Product & Create Variants'}
+                  {editingProductId ? 'Update Product & Save Changes' : 'Save Product & Generate Variants'}
                 </button>
               </div>
             </form>
