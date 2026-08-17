@@ -1,5 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Shirt } from 'lucide-react';
+
+const resolveImageUrl = (url) => {
+  if (!url) return null;
+  if (typeof url !== 'string') return null;
+  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
+    return url;
+  }
+  const hostname = typeof window !== 'undefined' ? window.location.hostname || 'localhost' : 'localhost';
+  const cleanPath = url.startsWith('/') ? url : `/${url}`;
+  return `http://${hostname}:8000${cleanPath}`;
+};
 
 export const ProductImage = ({
   src,
@@ -10,11 +21,18 @@ export const ProductImage = ({
   aspectRatio = '1/1',
   objectFit = 'cover',
   borderRadius = 'var(--radius-md)',
+  fallbackIcon: FallbackIcon = Shirt,
+  iconSize = 24,
   style = {}
 }) => {
   const [imageError, setImageError] = useState(false);
 
-  const hasImage = src && !imageError;
+  useEffect(() => {
+    setImageError(false);
+  }, [src]);
+
+  const resolvedSrc = resolveImageUrl(src);
+  const hasImage = resolvedSrc && !imageError;
 
   if (!hasImage) {
     return (
@@ -36,14 +54,14 @@ export const ProductImage = ({
           ...style
         }}
       >
-        <Shirt size={28} style={{ opacity: 0.5, color: 'var(--accent-primary)' }} />
+        <FallbackIcon size={iconSize} style={{ opacity: 0.6, color: 'var(--accent-primary)' }} />
       </div>
     );
   }
 
   return (
     <img
-      src={src}
+      src={resolvedSrc}
       alt={alt}
       loading="lazy"
       onError={() => setImageError(true)}

@@ -36,6 +36,8 @@ export const ProductsPage = () => {
   // Category & Subcategory Creation Modal
   const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [newCatData, setNewCatData] = useState({ name: '', parent: '' });
+  const [categoryImageFile, setCategoryImageFile] = useState(null);
+  const [categoryImagePreview, setCategoryImagePreview] = useState(null);
 
   // Initial Variant Generation selections for new product
   const [selectedSizeIds, setSelectedSizeIds] = useState([]);
@@ -226,18 +228,23 @@ export const ProductsPage = () => {
     e.preventDefault();
     if (!newCatData.name.trim()) return;
     try {
-      const payload = {
-        name: newCatData.name.trim(),
-        parent: newCatData.parent ? parseInt(newCatData.parent) : null
-      };
-      const res = await client.post('/catalog/categories/', payload);
+      const formData = new FormData();
+      formData.append('name', newCatData.name.trim());
+      if (newCatData.parent) formData.append('parent', newCatData.parent);
+      if (categoryImageFile) formData.append('image', categoryImageFile);
+
+      const res = await client.post('/catalog/categories/', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
       showToast(`Category "${res.data.name}" created!`, 'success');
       setNewCatData({ name: '', parent: '' });
+      setCategoryImageFile(null);
+      setCategoryImagePreview(null);
       fetchProductsData();
       setShowCategoryModal(false);
     } catch (err) {
       console.error('Failed to create category:', err);
-      const msg = err.response?.data?.name?.[0] || err.response?.data?.detail || 'Failed to create category';
+      const msg = err.response?.data?.name?.[0] || err.response?.data?.image?.[0] || err.response?.data?.detail || 'Failed to create category';
       showToast(msg, 'error');
     }
   };
@@ -490,6 +497,31 @@ export const ProductsPage = () => {
                 </select>
               </div>
 
+              <div>
+                <label style={{ fontSize: '12px', fontWeight: '600', color: 'var(--text-secondary)', display: 'block', marginBottom: '6px' }}>Category Icon / Image</label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  {categoryImagePreview && (
+                    <img
+                      src={categoryImagePreview}
+                      alt="Category Preview"
+                      style={{ width: '44px', height: '44px', objectFit: 'cover', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}
+                    />
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => {
+                      const file = e.target.files[0];
+                      if (file) {
+                        setCategoryImageFile(file);
+                        setCategoryImagePreview(URL.createObjectURL(file));
+                      }
+                    }}
+                    style={{ fontSize: '12px', color: 'var(--text-secondary)' }}
+                  />
+                </div>
+              </div>
+
               <button type="submit" style={{ padding: '12px', borderRadius: 'var(--radius-md)', background: 'var(--accent-primary)', color: '#fff', border: 'none', fontWeight: '600', cursor: 'pointer' }}>
                 + Create Category
               </button>
@@ -497,9 +529,10 @@ export const ProductsPage = () => {
 
             <div style={{ marginTop: '20px', paddingTop: '14px', borderTop: '1px solid var(--border-color)' }}>
               <h4 style={{ fontSize: '13px', fontWeight: '700', marginBottom: '8px' }}>Existing Categories ({categories.length}):</h4>
-              <div style={{ maxHeight: '160px', overflowY: 'auto', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+              <div style={{ maxHeight: '160px', overflowY: 'auto', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                 {categories.map(c => (
-                  <span key={c.id} style={{ padding: '4px 10px', borderRadius: 'var(--radius-full)', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', fontSize: '12px', fontWeight: '600', color: 'var(--text-primary)' }}>
+                  <span key={c.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 10px', borderRadius: 'var(--radius-full)', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', fontSize: '12px', fontWeight: '600', color: 'var(--text-primary)' }}>
+                    <ProductImage src={c.image_url || c.image} size="20px" aspectRatio="1/1" borderRadius="50%" fallbackIcon={Tag} iconSize={12} />
                     {c.parent_name ? `${c.parent_name} › ${c.name}` : c.name}
                   </span>
                 ))}

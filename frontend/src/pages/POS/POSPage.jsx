@@ -22,7 +22,8 @@ import {
   Phone,
   ShoppingBag,
   Award,
-  RefreshCw
+  RefreshCw,
+  Tag
 } from 'lucide-react';
 
 export const POSPage = () => {
@@ -425,7 +426,7 @@ export const POSPage = () => {
         </form>
 
         {/* Category Pills */}
-        <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px' }}>
+        <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px', alignItems: 'center' }}>
           <button
             onClick={() => setSelectedCategory('ALL')}
             style={{
@@ -447,7 +448,7 @@ export const POSPage = () => {
               key={cat.id}
               onClick={() => setSelectedCategory(cat.name)}
               style={{
-                padding: '6px 14px',
+                padding: '4px 12px 4px 6px',
                 borderRadius: 'var(--radius-full)',
                 background: selectedCategory === cat.name ? 'var(--accent-primary)' : 'var(--bg-card)',
                 color: selectedCategory === cat.name ? '#ffffff' : 'var(--text-secondary)',
@@ -455,10 +456,22 @@ export const POSPage = () => {
                 fontSize: '13px',
                 fontWeight: '600',
                 cursor: 'pointer',
-                whiteSpace: 'nowrap'
+                whiteSpace: 'nowrap',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px'
               }}
             >
-              {cat.name}
+              <ProductImage
+                src={cat.image_url || cat.image}
+                alt={cat.name}
+                size="24px"
+                aspectRatio="1/1"
+                borderRadius="50%"
+                fallbackIcon={Tag}
+                iconSize={13}
+              />
+              <span>{cat.name}</span>
             </button>
           ))}
         </div>
